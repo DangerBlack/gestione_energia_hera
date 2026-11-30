@@ -12,7 +12,13 @@ _SensorDeviceClass = _sys_modules['homeassistant.components.sensor'].SensorDevic
 _SensorStateClass  = _sys_modules['homeassistant.components.sensor'].SensorStateClass
 
 from gruppo_hera.const import DOMAIN
-from gruppo_hera.sensor import _latest_bill, SENSOR_DESCRIPTIONS, GruppoHeraSensor, async_setup_entry
+from gruppo_hera.sensor import (
+    _DESCRIPTIONS,
+    _latest_bill,
+    SENSOR_DESCRIPTIONS,
+    GruppoHeraSensor,
+    async_setup_entry,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -348,3 +354,43 @@ def test_device_grouping_by_profile_id():
     assert elec._attr_device_info['name'] == 'Gruppo Hera (cod_1)'
     assert other._attr_native_unit_of_measurement == 'm³'
     assert other._attr_device_class == _SensorDeviceClass.WATER
+
+
+def test_descriptions_dict_matches_sensor_descriptions():
+    assert set(_DESCRIPTIONS.keys()) == {d.key for d in SENSOR_DESCRIPTIONS}
+
+
+async def test_dynamic_entities_added_and_removed_on_refresh():
+    coordinator = _make_coordinator({
+        'contracts': [{'id': 'c1', 'profileId': 'cod_1', 'serviceType': 'ELECTRIC', 'supplyAddress': 'Via A'}],
+        'bills': [],
+        'bills_by_profile': {},
+        'usage': {'c1': {'list': [{'totalUsage': 10.0, 'averageUsage': 1.0, 'reads': []}]}},
+    })
+    listeners = []
+    coordinator.async_add_listener = lambda cb: listeners.append(cb) or (lambda: None)
+
+    hass = MagicMock()
+    entry = MagicMock()
+    entry.entry_id = 'entry_1'
+    hass.data = {DOMAIN: {'entry_1': coordinator}}
+
+    added = []
+    await async_setup_entry(hass, entry, lambda entities, update_before_add=True: added.extend(entities))
+    assert {s._attr_unique_id for s in added} == {'c1_total_consumption', 'c1_average_daily'}
+    assert len(listeners) == 1
+
+    # Simulate refresh: c1 removed, c2 added
+    coordinator.data = {
+        'contracts': [{'id': 'c2', 'profileId': 'cod_1', 'serviceType': 'GAS', 'supplyAddress': 'Via A'}],
+        'bills': [],
+        'bills_by_profile': {},
+        'usage': {'c2': {'list': [{'totalUsage': 25.0, 'averageUsage': 2.0, 'reads': []}]}},
+    }
+    listeners[0]()
+
+    unique_ids = {s._attr_unique_id for s in added}
+    assert 'c2_total_consumption' in unique_ids
+    assert 'c2_average_daily' in unique_ids
+    c1_sensor = next(s for s in added if s._attr_unique_id == 'c1_total_consumption')
+    assert c1_sensor.available is False

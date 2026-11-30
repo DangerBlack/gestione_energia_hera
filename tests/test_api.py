@@ -217,3 +217,14 @@ async def test_get_usage_with_explicit_profile_id():
     mock_session = mock_cm.__aenter__.return_value
     called_url = mock_session.get.call_args.args[0]
     assert '/profile/cod_222/contract/c_222/usage' in called_url
+
+
+async def test_api_reuses_provided_session():
+    mock_cm = _make_mock_session({'list': [{'id': 'c1'}]})
+    shared_session = mock_cm.__aenter__.return_value
+
+    with patch('aiohttp.ClientSession', side_effect=AssertionError("should reuse shared session")):
+        result = await api.get_contracts(profile_id='cod_111', session=shared_session)
+
+    assert result == [{'id': 'c1'}]
+    shared_session.close.assert_not_called()

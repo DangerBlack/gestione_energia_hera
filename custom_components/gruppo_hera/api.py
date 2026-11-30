@@ -2,6 +2,7 @@
 Gruppo Hera API Module
 Ported from Node.js api.js - Pure Python, no external dependencies
 """
+from contextlib import asynccontextmanager
 import json
 import os
 import re
@@ -37,12 +38,22 @@ def _with_profile_cookie(cookie_header: str, profile_id: str) -> str:
     return f"{cleaned}; profile={profile_id}" if cleaned else f"profile={profile_id}"
 
 
-async def get_profiles() -> List[Dict]:
+@asynccontextmanager
+async def _get_session(session: Optional[aiohttp.ClientSession] = None):
+    """Yield a shared aiohttp session or create a temporary one."""
+    if session is not None:
+        yield session
+    else:
+        async with aiohttp.ClientSession() as temp_session:
+            yield temp_session
+
+
+async def get_profiles(session: Optional[aiohttp.ClientSession] = None) -> List[Dict]:
     """Get all profiles (codici cliente) for the authenticated user."""
     cookie_header, auth_header = _get_auth_context()
 
-    async with aiohttp.ClientSession() as session:
-        async with session.get(
+    async with _get_session(session) as client:
+        async with client.get(
             f"{API_BASE}/api/mw/v1/profile/list",
             headers={
                 'Cookie': cookie_header,
@@ -58,7 +69,7 @@ async def get_profiles() -> List[Dict]:
             return data.get('list', [])
 
 
-async def get_profile_id() -> str:
+async def get_profile_id(session: Optional[aiohttp.ClientSession] = None) -> str:
     """Get the authenticated user's default/first profile ID."""
     cookie_header, _ = _get_auth_context()
 
@@ -73,7 +84,7 @@ async def get_profile_id() -> str:
         return profile_match.group(1).strip()
 
     # Fetch from API as fallback
-    profiles = await get_profiles()
+    profiles = await get_profiles(session=session)
     if not profiles:
         raise Exception("No profiles found for this user")
 
@@ -82,14 +93,17 @@ async def get_profile_id() -> str:
     return (default_profile or profiles[0])['id']
 
 
-async def get_bills(profile_id: Optional[str] = None) -> List[Dict]:
+async def get_bills(
+    profile_id: Optional[str] = None,
+    session: Optional[aiohttp.ClientSession] = None,
+) -> List[Dict]:
     """Get list of bills for the authenticated user (optionally for a specific profile)."""
     cookie_header, auth_header = _get_auth_context()
     if profile_id is None:
-        profile_id = await get_profile_id()
+        profile_id = await get_profile_id(session=session)
 
-    async with aiohttp.ClientSession() as session:
-        async with session.get(
+    async with _get_session(session) as client:
+        async with client.get(
             f"{API_BASE}/api/mw/v1/profile/{profile_id}/bill/list",
             headers={
                 'Cookie': _with_profile_cookie(cookie_header, profile_id),
@@ -107,17 +121,21 @@ async def get_bills(profile_id: Optional[str] = None) -> List[Dict]:
             return data.get('list', [])
 
 
-async def download_bill(bill_id: str, profile_id: Optional[str] = None) -> bytes:
+async def download_bill(
+    bill_id: str,
+    profile_id: Optional[str] = None,
+    session: Optional[aiohttp.ClientSession] = None,
+) -> bytes:
     """Download a specific bill as PDF."""
     cookie_header, auth_header = _get_auth_context()
     if profile_id is None:
-        profile_id = await get_profile_id()
+        profile_id = await get_profile_id(session=session)
 
     url = f"{SERVIZIONLINE_BASE}/profile/{profile_id}/bill/export/pdf/{bill_id}"
     full_cookie = _with_profile_cookie(cookie_header, profile_id)
 
-    async with aiohttp.ClientSession() as session:
-        async with session.get(
+    async with _get_session(session) as client:
+        async with client.get(
             url,
             headers={
                 'Cookie': full_cookie,
@@ -138,14 +156,17 @@ async def download_bill(bill_id: str, profile_id: Optional[str] = None) -> bytes
             return await resp.read()
 
 
-async def get_contracts(profile_id: Optional[str] = None) -> List[Dict]:
+async def get_contracts(
+    profile_id: Optional[str] = None,
+    session: Optional[aiohttp.ClientSession] = None,
+) -> List[Dict]:
     """Get list of contracts (electricity and gas) for a profile."""
     cookie_header, auth_header = _get_auth_context()
     if profile_id is None:
-        profile_id = await get_profile_id()
+        profile_id = await get_profile_id(session=session)
 
-    async with aiohttp.ClientSession() as session:
-        async with session.get(
+    async with _get_session(session) as client:
+        async with client.get(
             f"{API_BASE}/api/mw/v1/profile/{profile_id}/contract/list",
             headers={
                 'Cookie': _with_profile_cookie(cookie_header, profile_id),
@@ -168,17 +189,18 @@ async def get_usage(
     page_number: int = 0,
     page_size: int = 10,
     profile_id: Optional[str] = None,
+    session: Optional[aiohttp.ClientSession] = None,
 ) -> Dict:
     """Get usage/consumption data for a specific contract."""
     cookie_header, auth_header = _get_auth_context()
     if profile_id is None:
-        profile_id = await get_profile_id()
+        profile_id = await get_profile_id(session=session)
 
     url = f"{SERVIZIONLINE_BASE}/api/profile/{profile_id}/contract/{contract_id}/usage?pageNumber={page_number}&pageSize={page_size}"
     full_cookie = _with_profile_cookie(cookie_header, profile_id)
 
-    async with aiohttp.ClientSession() as session:
-        async with session.get(
+    async with _get_session(session) as client:
+        async with client.get(
             url,
             headers={
                 'Cookie': full_cookie,
@@ -201,17 +223,18 @@ async def get_usage_export(
     contract_id: str,
     usage_type: str = 'ELECTRIC',
     profile_id: Optional[str] = None,
+    session: Optional[aiohttp.ClientSession] = None,
 ) -> bytes:
     """Export usage data to Excel."""
     cookie_header, auth_header = _get_auth_context()
     if profile_id is None:
-        profile_id = await get_profile_id()
+        profile_id = await get_profile_id(session=session)
 
     url = f"{SERVIZIONLINE_BASE}/profile/{profile_id}/read/archive/{usage_type}/export/xls?contractId={contract_id}"
     full_cookie = _with_profile_cookie(cookie_header, profile_id)
 
-    async with aiohttp.ClientSession() as session:
-        async with session.get(
+    async with _get_session(session) as client:
+        async with client.get(
             url,
             headers={
                 'Cookie': full_cookie,
