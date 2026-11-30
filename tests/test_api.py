@@ -156,3 +156,75 @@ async def test_get_usage_raises_on_http_error():
     with patch('aiohttp.ClientSession', return_value=_make_mock_session(status=403, ok=False)):
         with pytest.raises(Exception, match="Failed to get usage"):
             await api.get_usage('contract_1')
+
+
+# ---------------------------------------------------------------------------
+# Multi-profile (codici cliente) support
+# ---------------------------------------------------------------------------
+
+async def test_get_profiles_returns_all_profiles():
+    payload = {'list': [
+        {'id': 'cod_111', 'isDefault': True},
+        {'id': 'cod_222', 'isDefault': False},
+    ]}
+    with patch('aiohttp.ClientSession', return_value=_make_mock_session(payload)):
+        result = await api.get_profiles()
+
+    assert [p['id'] for p in result] == ['cod_111', 'cod_222']
+
+
+async def test_get_profiles_raises_on_http_error():
+    with patch('aiohttp.ClientSession', return_value=_make_mock_session(status=500, ok=False)):
+        with pytest.raises(Exception, match="Failed to get profile list"):
+            await api.get_profiles()
+
+
+async def test_get_contracts_with_explicit_profile_id():
+    mock_cm = _make_mock_session({'list': [{'id': 'c_222', 'serviceType': 'GAS'}]})
+    with patch('aiohttp.ClientSession', return_value=mock_cm):
+        result = await api.get_contracts(profile_id='cod_222')
+
+    assert len(result) == 1
+    assert result[0]['id'] == 'c_222'
+    mock_session = mock_cm.__aenter__.return_value
+    called_url = mock_session.get.call_args.args[0]
+    called_headers = mock_session.get.call_args.kwargs['headers']
+    assert '/profile/cod_222/contract/list' in called_url
+    assert 'profile=cod_222' in called_headers['Cookie']
+    assert 'profile_abc' not in called_headers['Cookie']
+
+
+async def test_get_bills_with_explicit_profile_id():
+    mock_cm = _make_mock_session({'list': [{'id': 'b_222', 'amount': 42.0}]})
+    with patch('aiohttp.ClientSession', return_value=mock_cm):
+        result = await api.get_bills(profile_id='cod_222')
+
+    assert result[0]['id'] == 'b_222'
+    mock_session = mock_cm.__aenter__.return_value
+    called_url = mock_session.get.call_args.args[0]
+    called_headers = mock_session.get.call_args.kwargs['headers']
+    assert '/profile/cod_222/bill/list' in called_url
+    assert 'profile=cod_222' in called_headers['Cookie']
+    assert 'profile_abc' not in called_headers['Cookie']
+
+
+async def test_get_usage_with_explicit_profile_id():
+    mock_cm = _make_mock_session({'list': [{'totalUsage': 99.0}]})
+    with patch('aiohttp.ClientSession', return_value=mock_cm):
+        result = await api.get_usage('c_222', profile_id='cod_222')
+
+    assert result['list'][0]['totalUsage'] == 99.0
+    mock_session = mock_cm.__aenter__.return_value
+    called_url = mock_session.get.call_args.args[0]
+    assert '/profile/cod_222/contract/c_222/usage' in called_url
+
+
+async def test_api_reuses_provided_session():
+    mock_cm = _make_mock_session({'list': [{'id': 'c1'}]})
+    shared_session = mock_cm.__aenter__.return_value
+
+    with patch('aiohttp.ClientSession', side_effect=AssertionError("should reuse shared session")):
+        result = await api.get_contracts(profile_id='cod_111', session=shared_session)
+
+    assert result == [{'id': 'c1'}]
+    shared_session.close.assert_not_called()

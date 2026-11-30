@@ -10,7 +10,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResult
 from homeassistant.exceptions import HomeAssistantError
 
-from .const import DOMAIN, CONF_EMAIL, CONF_PASSWORD
+from .const import DOMAIN, CONF_EMAIL, CONF_PASSWORD, CONF_PROFILE_IDS
 from .auth import login
 
 _LOGGER = logging.getLogger(__name__)
@@ -116,6 +116,10 @@ class GruppoHeraOptionsFlowHandler(config_entries.OptionsFlow):
                         "scan_interval",
                         default=self._config_entry.options.get("scan_interval", 86400),
                     ): vol.All(vol.Coerce(int), vol.Range(min=300, max=86400)),
+                    vol.Optional(
+                        CONF_PROFILE_IDS,
+                        default=self._config_entry.options.get(CONF_PROFILE_IDS, ""),
+                    ): str,
                 }
             ),
         )

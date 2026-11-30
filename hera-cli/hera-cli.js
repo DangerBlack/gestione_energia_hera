@@ -73,6 +73,27 @@ function formatUsageForDisplay(usageData) {
   return output;
 }
 
+function parseProfileFlag(args = []) {
+  const idx = args.indexOf('--profile');
+  if (idx !== -1 && args[idx + 1]) {
+    const profileId = args[idx + 1];
+    const remaining = args.filter((_, i) => i !== idx && i !== idx + 1);
+    return { profileId, remaining };
+  }
+  return { profileId: null, remaining: args };
+}
+
+async function resolveProfileIds(explicitProfileId) {
+  if (explicitProfileId) {
+    return [explicitProfileId];
+  }
+  const profiles = await hera.getProfiles();
+  if (profiles && profiles.length > 0) {
+    return profiles.map(p => p.id).filter(Boolean);
+  }
+  return [undefined];
+}
+
 const COMMANDS = {
   login: {
     desc: 'Login with credentials',
@@ -102,12 +123,44 @@ const COMMANDS = {
     }
   },
 
-  bills: {
-    desc: 'List all bills',
-    usage: 'node hera-cli.js bills',
+  profiles: {
+    desc: 'List all customer profiles (codici cliente)',
+    usage: 'node hera-cli.js profiles',
     handler: async () => {
       try {
-        const bills = await hera.getBills();
+        const profiles = await hera.getProfiles();
+        if (profiles.length === 0) {
+          console.log('No profiles found.');
+          return;
+        }
+        console.log(`\nFound ${profiles.length} profile(s):\n`);
+        for (const p of profiles) {
+          const def = p.isDefault ? ' (default)' : '';
+          const label = p.name || p.description || p.customerCode || '';
+          console.log(`  - ${p.id}${def}${label ? ' — ' + label : ''}`);
+        }
+        console.log();
+      } catch (error) {
+        console.error('✗ Failed to get profiles:', error.message);
+        process.exit(1);
+      }
+    }
+  },
+
+  bills: {
+    desc: 'List all bills (across all profiles, or filter with --profile <id>)',
+    usage: 'node hera-cli.js bills [--profile <id>]',
+    handler: async (args = []) => {
+      try {
+        const { profileId } = parseProfileFlag(args);
+        const profileIds = await resolveProfileIds(profileId);
+        const bills = [];
+        for (const pid of profileIds) {
+          const list = await hera.getBills(pid);
+          for (const b of list) {
+            bills.push({ ...b, _profileId: pid });
+          }
+        }
         
         if (bills.length === 0) {
           console.log('No bills found or unable to parse bills from page.');
@@ -116,19 +169,21 @@ const COMMANDS = {
         }
 
         console.log(`\nFound ${bills.length} bills:\n`);
-        console.log('ID'.padEnd(40), 'Date'.padEnd(15), 'Amount'.padEnd(15), 'Status');
-        console.log('-'.repeat(85));
+        console.log('Profile'.padEnd(18), 'ID'.padEnd(36), 'Date'.padEnd(13), 'Amount'.padEnd(13), 'Status');
+        console.log('-'.repeat(95));
         
         for (const bill of bills) {
+          const prof = String(bill._profileId || 'default');
           const id = bill.id || bill.documentId || 'N/A';
           const date = bill.emissionDate ? new Date(bill.emissionDate).toISOString().split('T')[0] : (bill.date || bill.issueDate || 'N/A');
           const amount = bill.amount ? bill.amount.toFixed(2) + '€' : (bill.total || 'N/A');
           const status = bill.paymentStatus || 'N/A';
           
           console.log(
-            id.padEnd(40),
-            date.padEnd(15),
-            String(amount).padEnd(15),
+            prof.padEnd(18),
+            id.padEnd(36),
+            date.padEnd(13),
+            String(amount).padEnd(13),
             status
           );
         }
@@ -220,11 +275,19 @@ const COMMANDS = {
   },
 
   contracts: {
-    desc: 'List all contracts (electricity and gas)',
-    usage: 'node hera-cli.js contracts',
-    handler: async () => {
+    desc: 'List all contracts across all profiles (or filter with --profile <id>)',
+    usage: 'node hera-cli.js contracts [--profile <id>]',
+    handler: async (args = []) => {
       try {
-        const contracts = await hera.getContracts();
+        const { profileId } = parseProfileFlag(args);
+        const profileIds = await resolveProfileIds(profileId);
+        const contracts = [];
+        for (const pid of profileIds) {
+          const list = await hera.getContracts(pid);
+          for (const c of list) {
+            contracts.push({ ...c, _profileId: pid });
+          }
+        }
         
         if (contracts.length === 0) {
           console.log('No contracts found.');
@@ -232,10 +295,11 @@ const COMMANDS = {
         }
 
         console.log(`\nFound ${contracts.length} contracts:\n`);
-        console.log('ID'.padEnd(15), 'Type'.padEnd(12), 'Status'.padEnd(12), 'Address', 'POD/PDR');
-        console.log('-'.repeat(100));
+        console.log('Profile'.padEnd(18), 'ID'.padEnd(15), 'Type'.padEnd(12), 'Status'.padEnd(12), 'Address', 'POD/PDR');
+        console.log('-'.repeat(115));
         
         for (const contract of contracts) {
+          const prof = String(contract._profileId || 'default');
           const id = contract.id || 'N/A';
           const type = contract.serviceType || 'N/A';
           const status = contract.status || 'N/A';
@@ -243,6 +307,7 @@ const COMMANDS = {
           const pod = contract.pod || (contract.meters?.[0]?.pod) || 'N/A';
           
           console.log(
+            prof.padEnd(18),
             id.padEnd(15),
             type.padEnd(12),
             status.padEnd(12),

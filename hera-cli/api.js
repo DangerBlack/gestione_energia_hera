@@ -15,13 +15,49 @@ function getAuthHeader() {
 }
 
 /**
+ * Build cookie header with profile=<profileId> set or replaced
+ */
+function withProfileCookie(cookieHeader, profileId) {
+  const cleaned = cookieHeader.replace(/(?:^|;\s*)profile=[^;]*/g, '').replace(/^[;\s]+/, '').trim();
+  return cleaned ? `${cleaned}; profile=${profileId}` : `profile=${profileId}`;
+}
+
+/**
+ * Get all profiles (codici cliente) for the authenticated user
+ * @returns {Promise<Array>} List of profiles
+ */
+async function getProfiles() {
+  const cookieHeader = getCookieHeader();
+  const authHeader = getAuthHeader();
+
+  if (!cookieHeader) {
+    throw new Error('Not authenticated. Please login first.');
+  }
+
+  const response = await fetch(`${API_BASE}/api/mw/v1/profile/list`, {
+    headers: {
+      'Cookie': cookieHeader,
+      'Authorization': authHeader,
+      'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64; rv:109.0) Gecko/20100101 Firefox/115.0',
+      'Accept': 'application/json',
+    },
+  });
+
+  if (!response.ok) {
+    throw new Error(`Failed to get profile list: ${response.status}`);
+  }
+
+  const data = await response.json();
+  return data.list || [];
+}
+
+/**
  * Get the authenticated user's profile ID
  * Fetches from /api/mw/v1/profile/list endpoint
  * @returns {Promise<string>} Profile ID
  */
 async function getProfileId() {
   const cookieHeader = getCookieHeader();
-  const authHeader = getAuthHeader();
   
   if (!cookieHeader) {
     throw new Error('Not authenticated. Please login first.');
@@ -40,35 +76,23 @@ async function getProfileId() {
   }
 
   // Fetch profile list from API as fallback
-  const response = await fetch(`${API_BASE}/api/mw/v1/profile/list`, {
-    headers: {
-      'Cookie': cookieHeader,
-      'Authorization': authHeader,
-      'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64; rv:109.0) Gecko/20100101 Firefox/115.0',
-      'Accept': 'application/json',
-    },
-  });
-
-  if (!response.ok) {
-    throw new Error(`Failed to get profile list: ${response.status}`);
-  }
-
-  const data = await response.json();
+  const profiles = await getProfiles();
   
-  if (!data.list || data.list.length === 0) {
+  if (!profiles || profiles.length === 0) {
     throw new Error('No profiles found for this user');
   }
 
   // Return the first profile ID (or the default one if marked)
-  const defaultProfile = data.list.find(p => p.isDefault);
-  return (defaultProfile || data.list[0]).id;
+  const defaultProfile = profiles.find(p => p.isDefault);
+  return (defaultProfile || profiles[0]).id;
 }
 
 /**
  * Get list of bills for the authenticated user
+ * @param {string} [profileId] - Optional profile ID (codice cliente)
  * @returns {Promise<Array>} List of bills
  */
-async function getBills() {
+async function getBills(profileId) {
   const cookieHeader = getCookieHeader();
   const authHeader = getAuthHeader();
   
@@ -76,13 +100,12 @@ async function getBills() {
     throw new Error('Not authenticated. Please login first.');
   }
 
-  // Dynamically get profile ID - NO hardcoded values
-  const profileId = await getProfileId();
+  const resolvedProfileId = profileId || await getProfileId();
 
   // Get bills from the myhera API with Bearer token
-  const response = await fetch(`${API_BASE}/api/mw/v1/profile/${profileId}/bill/list`, {
+  const response = await fetch(`${API_BASE}/api/mw/v1/profile/${resolvedProfileId}/bill/list`, {
     headers: {
-      'Cookie': cookieHeader,
+      'Cookie': withProfileCookie(cookieHeader, resolvedProfileId),
       'Authorization': authHeader,
       'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64; rv:109.0) Gecko/20100101 Firefox/115.0',
       'Accept': 'application/json',
@@ -104,7 +127,7 @@ async function getBills() {
  * @param {string} billId - Bill identifier 
  * @returns {Promise<Buffer>} Bill PDF as buffer
  */
-async function downloadBill(billId) {
+async function downloadBill(billId, profileId) {
   const cookieHeader = getCookieHeader();
   const authHeader = getAuthHeader();
   
@@ -112,14 +135,13 @@ async function downloadBill(billId) {
     throw new Error('Not authenticated. Please login first.');
   }
 
-  // Dynamically get profile ID - NO hardcoded values
-  const profileId = await getProfileId();
+  const resolvedProfileId = profileId || await getProfileId();
   
   // Use the servizionline API endpoint (from HAR analysis)
-  const url = `https://servizionline.gruppohera.it/api/profile/${profileId}/bill/export/pdf/${billId}`;
+  const url = `https://servizionline.gruppohera.it/api/profile/${resolvedProfileId}/bill/export/pdf/${billId}`;
 
   // Build cookie header with profile cookie
-  const fullCookie = cookieHeader + '; profile=' + profileId;
+  const fullCookie = withProfileCookie(cookieHeader, resolvedProfileId);
 
   const response = await fetch(url, {
     headers: {
@@ -176,7 +198,7 @@ async function getBillDetails(billId) {
  * Get list of contracts for the authenticated user
  * @returns {Promise<Array>} List of contracts (electricity and gas)
  */
-async function getContracts() {
+async function getContracts(profileId) {
   const cookieHeader = getCookieHeader();
   const authHeader = getAuthHeader();
   
@@ -184,12 +206,11 @@ async function getContracts() {
     throw new Error('Not authenticated. Please login first.');
   }
 
-  // Dynamically get profile ID
-  const profileId = await getProfileId();
+  const resolvedProfileId = profileId || await getProfileId();
 
-  const response = await fetch(`${API_BASE}/api/mw/v1/profile/${profileId}/contract/list`, {
+  const response = await fetch(`${API_BASE}/api/mw/v1/profile/${resolvedProfileId}/contract/list`, {
     headers: {
-      'Cookie': cookieHeader,
+      'Cookie': withProfileCookie(cookieHeader, resolvedProfileId),
       'Authorization': authHeader,
       'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64; rv:109.0) Gecko/20100101 Firefox/115.0',
       'Accept': 'application/json',
@@ -222,17 +243,16 @@ async function getUsage(contractId, options = {}) {
     throw new Error('Not authenticated. Please login first.');
   }
 
-  // Dynamically get profile ID
-  const profileId = await getProfileId();
+  const resolvedProfileId = options.profileId || await getProfileId();
 
   const pageNumber = options.pageNumber || 0;
   const pageSize = options.pageSize || 10;
 
   const response = await fetch(
-    `${SERVIZIONLINE_BASE}/api/profile/${profileId}/contract/${contractId}/usage?pageNumber=${pageNumber}&pageSize=${pageSize}`,
+    `${SERVIZIONLINE_BASE}/api/profile/${resolvedProfileId}/contract/${contractId}/usage?pageNumber=${pageNumber}&pageSize=${pageSize}`,
     {
       headers: {
-        'Cookie': cookieHeader + '; profile=' + profileId,
+        'Cookie': withProfileCookie(cookieHeader, resolvedProfileId),
         'Authorization': authHeader,
         'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64; rv:109.0) Gecko/20100101 Firefox/115.0',
         'Accept': 'application/json',
@@ -258,7 +278,7 @@ async function getUsage(contractId, options = {}) {
  * @param {string} type - Export type: 'ELECTRIC' or 'GAS'
  * @returns {Promise<Buffer>} Excel file as buffer
  */
-async function getUsageExport(contractId, type = 'ELECTRIC') {
+async function getUsageExport(contractId, type = 'ELECTRIC', profileId) {
   const cookieHeader = getCookieHeader();
   const authHeader = getAuthHeader();
   
@@ -266,14 +286,13 @@ async function getUsageExport(contractId, type = 'ELECTRIC') {
     throw new Error('Not authenticated. Please login first.');
   }
 
-  // Dynamically get profile ID
-  const profileId = await getProfileId();
+  const resolvedProfileId = profileId || await getProfileId();
 
-  const url = `${SERVIZIONLINE_BASE}/api/profile/${profileId}/read/archive/${type}/export/xls?contractId=${contractId}`;
+  const url = `${SERVIZIONLINE_BASE}/api/profile/${resolvedProfileId}/read/archive/${type}/export/xls?contractId=${contractId}`;
 
   const response = await fetch(url, {
     headers: {
-      'Cookie': cookieHeader + '; profile=' + profileId,
+      'Cookie': withProfileCookie(cookieHeader, resolvedProfileId),
       'Authorization': authHeader,
       'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64; rv:109.0) Gecko/20100101 Firefox/115.0',
       'Accept': 'application/vnd.ms-excel',
@@ -294,4 +313,4 @@ async function getUsageExport(contractId, type = 'ELECTRIC') {
   return Buffer.from(arrayBuffer);
 }
 
-module.exports = { getBills, downloadBill, getBillDetails, getContracts, getUsage, getUsageExport };
+module.exports = { getProfiles, getBills, downloadBill, getBillDetails, getContracts, getUsage, getUsageExport };

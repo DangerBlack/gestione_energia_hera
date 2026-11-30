@@ -1,5 +1,5 @@
 const { login, logout, loadCookies } = require('./auth');
-const { getBills, downloadBill, getBillDetails, getContracts, getUsage, getUsageExport } = require('./api');
+const { getProfiles, getBills, downloadBill, getBillDetails, getContracts, getUsage, getUsageExport } = require('./api');
 
 /**
  * Gruppo Hera Servizi Online API Client
@@ -12,6 +12,9 @@ module.exports = {
   // Authentication
   login,
   logout,
+
+  // Profile / customer code operations
+  getProfiles,
 
   // Bill operations
   getBills,
