@@ -16,6 +16,8 @@ from unittest.mock import MagicMock
 
 class _SensorDeviceClass(str, enum.Enum):
     ENERGY = 'energy'
+    GAS = 'gas'
+    WATER = 'water'
     MONETARY = 'monetary'
 
 class _SensorStateClass(str, enum.Enum):
@@ -48,8 +50,19 @@ class _CoordinatorEntity:
     def __init__(self, coordinator):
         self.coordinator = coordinator
 
+class _DataUpdateCoordinator:
+    def __init__(self, hass, logger, name=None, update_interval=None):
+        self.hass = hass
+        self.logger = logger
+        self.name = name
+        self.update_interval = update_interval
+
 _coordinator_mod = MagicMock()
 _coordinator_mod.CoordinatorEntity = _CoordinatorEntity
+_coordinator_mod.DataUpdateCoordinator = _DataUpdateCoordinator
+
+_entity_mod = MagicMock()
+_entity_mod.DeviceInfo = lambda **kwargs: kwargs
 
 sys.modules.update({
     'homeassistant':                              MagicMock(),
@@ -60,7 +73,7 @@ sys.modules.update({
     'homeassistant.exceptions':                   MagicMock(),
     'homeassistant.helpers':                      MagicMock(),
     'homeassistant.helpers.aiohttp_client':       MagicMock(),
-    'homeassistant.helpers.entity':               MagicMock(),
+    'homeassistant.helpers.entity':               _entity_mod,
     'homeassistant.helpers.update_coordinator':   _coordinator_mod,
 })
 

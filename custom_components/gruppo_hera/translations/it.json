@@ -27,6 +27,17 @@
       "already_configured": "Dispositivo già configurato"
     }
   },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Opzioni Gruppo Hera",
+        "data": {
+          "scan_interval": "Intervallo di aggiornamento (secondi)",
+          "profile_ids": "Codici cliente (separati da virgola, vuoto = tutti)"
+        }
+      }
+    }
+  },
   "entity": {
     "consumption_total": {
       "name": "Consumo Totale"

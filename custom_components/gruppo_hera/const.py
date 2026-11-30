@@ -8,6 +8,7 @@ INTEGRATION_NAME = "Gestione Energia Hera"
 CONF_EMAIL = "email"
 CONF_PASSWORD = "password"
 CONF_CONTRACT_IDS = "contract_ids"
+CONF_PROFILE_IDS = "profile_ids"
 
 # Default values
 DEFAULT_SCAN_INTERVAL = 86400  # 1 day in seconds (data changes rarely)

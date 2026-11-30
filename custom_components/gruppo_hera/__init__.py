@@ -16,11 +16,12 @@ from .const import (
     DOMAIN,
     CONF_EMAIL,
     CONF_PASSWORD,
+    CONF_PROFILE_IDS,
     DEFAULT_SCAN_INTERVAL,
     STARTUP_DELAY_MAX,
 )
 from .auth import login, logout, load_cookies, configure_storage, _authenticate_sync, save_cookies
-from .api import get_contracts, get_bills, get_usage
+from .api import get_contracts, get_bills, get_usage, get_profiles, get_profile_id
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -107,31 +108,61 @@ class GruppoHeraDataUpdateCoordinator(DataUpdateCoordinator):
             _LOGGER.info("Performing authentication...")
             
             # Login (blocking HTTP requests in _authenticate_sync) - run in executor
-            cookies = await self.hass.async_add_executor_job(
+            await self.hass.async_add_executor_job(
                 _do_login, self.email, self.password
             )
             _LOGGER.info("Authentication successful")
-            
-            # Fetch all data using async aiohttp calls directly
-            # Fetch contracts and bills in parallel
-            contracts_task = get_contracts()
-            bills_task = get_bills()
-            contracts, bills = await asyncio.gather(contracts_task, bills_task)
-            
-            # Fetch usage for each contract
-            usage_data = {}
-            for contract in contracts:
-                contract_id = contract.get("id")
-                if contract_id:
-                    try:
-                        usage = await get_usage(contract_id, page_number=0, page_size=10)
-                        usage_data[contract_id] = usage
-                    except Exception as err:
-                        _LOGGER.warning(f"Failed to fetch usage for {contract_id}: {err}")
-            
+
+            # Resolve target profiles (codici cliente)
+            profile_ids = await self._resolve_profile_ids()
+            _LOGGER.debug("Fetching data for profiles: %s", profile_ids)
+
+            all_contracts: list[dict[str, Any]] = []
+            all_bills: list[dict[str, Any]] = []
+            bills_by_profile: dict[str, list[dict[str, Any]]] = {}
+            usage_data: dict[str, Any] = {}
+            successful_profiles = 0
+            last_error: Exception | None = None
+
+            for pid in profile_ids:
+                try:
+                    contracts, bills = await asyncio.gather(
+                        get_contracts(profile_id=pid),
+                        get_bills(profile_id=pid),
+                    )
+                    successful_profiles += 1
+                except Exception as err:
+                    _LOGGER.warning("Failed to fetch data for profile %s: %s", pid, err)
+                    last_error = err
+                    continue
+
+                for contract in contracts:
+                    contract.setdefault("profileId", pid)
+                all_contracts.extend(contracts)
+
+                bills_by_profile[pid] = bills
+                all_bills.extend(bills)
+
+                # Fetch usage for each contract of this profile
+                for contract in contracts:
+                    contract_id = contract.get("id")
+                    if contract_id:
+                        try:
+                            usage = await get_usage(
+                                contract_id, page_number=0, page_size=10, profile_id=pid
+                            )
+                            usage_data[contract_id] = usage
+                        except Exception as err:
+                            _LOGGER.warning(f"Failed to fetch usage for {contract_id}: {err}")
+
+            if successful_profiles == 0 and last_error is not None:
+                raise last_error
+
             return {
-                "contracts": contracts,
-                "bills": bills,
+                "profiles": profile_ids,
+                "contracts": all_contracts,
+                "bills": all_bills,
+                "bills_by_profile": bills_by_profile,
                 "usage": usage_data,
                 "last_update": datetime.now(),
             }
@@ -140,6 +171,31 @@ class GruppoHeraDataUpdateCoordinator(DataUpdateCoordinator):
             if "Not authenticated" in str(err) or "authentication" in str(err).lower():
                 raise ConfigEntryAuthFailed(f"Authentication failed: {err}")
             raise UpdateFailed(f"Data fetch error: {err}")
+
+    async def _resolve_profile_ids(self) -> list[str]:
+        """Return configured profile IDs or discover all profiles from the API."""
+        configured = (
+            self.config_entry.options.get(CONF_PROFILE_IDS)
+            or self.config_entry.data.get(CONF_PROFILE_IDS)
+        )
+        if isinstance(configured, str):
+            parsed = [p.strip() for p in configured.split(",") if p.strip()]
+            if parsed:
+                return parsed
+        elif isinstance(configured, list):
+            parsed = [str(p).strip() for p in configured if str(p).strip()]
+            if parsed:
+                return parsed
+
+        try:
+            profiles = await get_profiles()
+            profile_ids = [p["id"] for p in profiles if p.get("id")]
+            if profile_ids:
+                return profile_ids
+        except Exception as err:
+            _LOGGER.debug("get_profiles() failed, falling back to get_profile_id(): %s", err)
+
+        return [await get_profile_id()]
 
 
 def _do_login(email: str, password: str) -> dict:

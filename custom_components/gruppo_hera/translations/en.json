@@ -27,6 +27,17 @@
       "already_configured": "Device is already configured"
     }
   },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Gruppo Hera Options",
+        "data": {
+          "scan_interval": "Update interval (seconds)",
+          "profile_ids": "Customer codes / profile IDs (comma-separated, empty = all)"
+        }
+      }
+    }
+  },
   "entity": {
     "consumption_total": {
       "name": "Total Consumption"
